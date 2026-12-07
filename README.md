@@ -15,7 +15,7 @@ Apple libc++.
 
 * **Batch evaluation.** O(qN) per evaluation. On operation traces recorded
   from a permutation-matrix-representation QMC code (PMR-QMC), batch
-  evaluation was 1.6–34× faster than the incremental routine that code uses
+  evaluation was 5.2–38× faster than the incremental routine that code uses
   (`experiments/pmr_traces`).
 * **Incremental updates.** With a fixed interval, appending a node costs
   Θ(N_max − q) and removing the most recently appended node costs O(1)
