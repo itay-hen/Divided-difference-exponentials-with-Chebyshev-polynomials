@@ -1405,6 +1405,20 @@ static bool run_extended_tests() {
         } catch (const std::exception&) { ok = false; }
         report("V3 ratio fallback, q=100, c=1000", ok, r, bits);
     }
+    {   // V8: interval prediction (order of attempts only) on a PMR-like set:
+        // five nodes at the top, the bulk 20 to 40 below (order-dominated).
+        bool ok = false; double r = 1.0;
+        try {
+            std::vector<double> x(5, 0.0);
+            for (int k = 0; k < 95; ++k) x.push_back(-20.0 - (k % 21));
+            chebyshev::ExpDivDiff<double> e1(-40.0, 0.0), e2(-40.0, 0.0);
+            e2.set_interval_prediction(false);
+            const SR v1 = e1.evaluate_scaled(x), v2 = e2.evaluate_scaled(x);
+            r = std::abs(std::expm1(v1.log_abs() - v2.log_abs()));
+            ok = chebyshev::ExpDivDiff<double>::predict_lowered(x) && r < 1e-12;
+        } catch (const std::exception&) { ok = false; }
+        report("V8 interval prediction, PMR-like q=99", ok, r, 53);
+    }
     std::printf("  %d/%d extended-precision tests passed\n", passes, total);
     const bool ok = passes == total;
     std::printf("=== %s ===\n", ok ? "Group 12 PASS" : "Group 12 FAIL");

@@ -137,6 +137,9 @@ static Run run_cheb(double a, double b, const std::vector<double>& x, double thr
     Cheb E(a, b, 1e-14, 10000);
     E.set_max_error_estimate(thresh);
     E.set_sort_nodes(sort_nodes);
+    // diagnostic variants (threshold off) evaluate on the interval given,
+    // without reordering the attempts
+    if (thresh > 1.0) E.set_interval_prediction(false);
     try {
         r.v = E.evaluate_scaled(x, &r.N);
     } catch (const std::runtime_error& e) {
