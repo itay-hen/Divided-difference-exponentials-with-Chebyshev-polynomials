@@ -20,7 +20,10 @@
 //           driven exactly as PMR-QMC drives it.
 //   batch   chebyshev::ExpDivDiff at every Q with the retry sequence of
 //           evaluate(): the tight interval [min z, max z], then
-//           [min z - s w, max z] for s = 1, 2 (w = max z - min z); the
+//           [min z - s w, max z] for s = 1, 2 (w = max z - min z), or,
+//           when the midpoint exceeds the mean of the nodes by more than
+//           ExpDivDiff::kLoweringThreshold, s = 1, 2 first and the tight
+//           interval last; the
 //           objects are cached per interval, so the Bessel ratios are
 //           computed once per distinct interval.
 //   stack   chebyshev::IncrementalStack, using the symmetry of the divided
@@ -183,8 +186,12 @@ double replay_batch(const Trace& T, std::vector<long double>& out,
                 out.push_back(E.evaluate_scaled(sh).log_abs()); own.push_back(1); break;
             }
             bool done = false;
-            for (int s = 0; s <= 2 && !done; ++s) {
-                const double a = lo - s * (hi - lo);
+            // same order as ExpDivDiff::evaluate(): tight, then lowered, or,
+            // with the interval prediction, lowered first and tight last
+            static const int plain[3] = {0, 1, 2}, pred[3] = {1, 2, 0};
+            const int* order = Batch::predict_lowered(sh) ? pred : plain;
+            for (int i = 0; i < 3 && !done; ++i) {
+                const double a = lo - order[i] * (hi - lo);
                 auto& E = cache[{a, hi}];
                 if (!E) E.reset(new Batch(a, hi));
                 try { out.push_back(E->evaluate_scaled_fixed(sh).log_abs()); own.push_back(1); done = true; }

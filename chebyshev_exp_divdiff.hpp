@@ -372,6 +372,13 @@ public:
         if (c_ > Real(100) * spread) {
             return evaluate_tight_(nodes, node_min, node_max, n_out);
         }
+        // Interval prediction: when [a, b] is the tight interval and the
+        // nodes lie mostly below its midpoint, the tight interval is
+        // expected to cancel (Sec. IV B); start on the lowered intervals.
+        if (!(node_min > a_ || node_max < b_) && lowered_retry_ &&
+            interval_prediction_ && predict_lowered(nodes)) {
+            return evaluate_tight_(nodes, node_min, node_max, n_out);
+        }
 
         long double kappa_eps;
         int n_used = 0;
@@ -482,6 +489,36 @@ public:
      *        digits available to absorb it grows.
      */
     void set_extended_precision(bool v) { extended_precision_ = v; }
+
+    /**
+     * @brief Interval prediction (default true).  For order-dominated
+     *        node sets (q >= c), the cancellation on the tight interval is about
+     *        e^{d - xi}, where exp[x] = e^xi / q! and d is the midpoint;
+     *        the mean of the nodes estimates xi.  When the midpoint of
+     *        [min x, max x] exceeds the mean by more than
+     *        kLoweringThreshold, evaluate() starts on the lowered
+     *        intervals [min x - s w, max x], s = 1, 2, and tries the
+     *        tight interval last.  Affects only the order of the attempts.
+     */
+    void set_interval_prediction(bool v) { interval_prediction_ = v; }
+    static constexpr double kLoweringThreshold = 4.0;
+    /// True when the tight interval is expected to cancel (see
+    /// set_interval_prediction).
+    static bool predict_lowered(const std::vector<Real>& nodes) {
+        if (nodes.size() < 2) return false;
+        long double mu = 0, lo = nodes[0], hi = nodes[0];
+        for (const Real& v : nodes) {
+            mu += v;
+            lo = std::min<long double>(lo, v);
+            hi = std::max<long double>(hi, v);
+        }
+        mu /= static_cast<long double>(nodes.size());
+        // order-dominated sets only (q >= c): when the width dominates,
+        // the cancellation does not depend on a, and lowering cannot help
+        const long double q = static_cast<long double>(nodes.size() - 1);
+        if (q < hi / 2 - lo / 2) return false;
+        return (lo / 2 + hi / 2) - mu > kLoweringThreshold;
+    }
     /// Significand bits used by the most recent evaluation:
     /// std::numeric_limits<Real>::digits for the working-precision series,
     /// p for the extended-precision series.
@@ -631,6 +668,7 @@ private:
     long double max_error_estimate_ = 1e-10L;
     bool lowered_retry_ = true;
     bool extended_precision_ = true;
+    bool interval_prediction_ = true;
     int last_precision_bits_ = std::numeric_limits<Real>::digits;
 
     void validate_nodes_(const std::vector<Real>& nodes) const {
@@ -694,17 +732,21 @@ private:
                                int first = 0) {
         const Real w = node_max - node_min;
         const int tries = lowered_retry_ ? 3 : 1;
-        for (int s = first; s < tries; ++s) {
+        // Order of the intervals [min x - s w, max x]: s = first, ..., 2, or,
+        // when the prediction expects the tight interval to cancel,
+        // s = 1, 2 and then 0.
+        int order[3], n_order = 0;
+        if (first == 0 && tries == 3 && interval_prediction_ && predict_lowered(nodes)) {
+            order[0] = 1; order[1] = 2; order[2] = 0; n_order = 3;
+        } else {
+            for (int s = first; s < tries; ++s) order[n_order++] = s;
+        }
+        for (int i = 0; i < n_order; ++i) {
             try {
-                return evaluate_once_on_(nodes, node_min - Real(s) * w, node_max, n_out);
+                return evaluate_once_on_(nodes, node_min - Real(order[i]) * w, node_max, n_out);
             } catch (const std::runtime_error&) {
-                if (s + 1 == tries) {
-                    if (extended_precision_) return evaluate_extended_(nodes, node_min, node_max, n_out);
-                    throw;
-                }
             }
         }
-        // no interval left to try (first >= tries)
         if (extended_precision_) return evaluate_extended_(nodes, node_min, node_max, n_out);
         throw_conditioning_(last_error_estimate_);
     }
