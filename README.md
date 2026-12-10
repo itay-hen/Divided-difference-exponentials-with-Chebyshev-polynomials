@@ -1,30 +1,27 @@
 # Exponential divided differences via Chebyshev polynomials
 
 Reference C++17 implementation accompanying the paper
-*Exponential divided differences via Chebyshev polynomials* (I. Hen).
+*Calculating exponential divided differences with Chebyshev polynomials* (I. Hen).
 
 It computes exp[x₀, …, x_q] by expanding e^{cy} = I₀(c)(1 + 2 Σ Rₙ(c) Tₙ(y))
 on the mapped interval and obtaining the Chebyshev divided differences
 Tₙ[y₀, …, y_k] from a three-term recurrence. Header-only. Requires the
 C++17 standard library and MPFR/GMP (link with `-lmpfr -lgmp`), which the
-batch evaluator uses for its extended-precision last resort; Boost.Math is
+batch evaluator uses for adaptive working precision; Boost.Math is
 used for `cyl_bessel_i` on platforms whose standard library lacks it, e.g.
 Apple libc++.
 
-## What it is good for — and what not
+## Evaluation modes
 
-* **Batch evaluation.** O(qN) per evaluation. On operation traces recorded
-  from a permutation-matrix-representation QMC code (PMR-QMC), batch
-  evaluation was 5.2–38× faster than the incremental routine that code uses
-  (`experiments/pmr_traces`).
-* **Incremental updates.** With a fixed interval, appending a node costs
-  Θ(N_max − q) and removing the most recently appended node costs O(1)
-  (`chebyshev_stack.hpp`). For last-in-first-out updates an append takes
-  0.13 µs at c = 5 (independent of q) and 0.36–0.44 µs at c = 50, up to
-  1800× less than a full recomputation (q = 800). Interior
-  removals cost a rebuild of the columns above them; on the PMR-QMC traces,
-  which remove interior nodes and need large nodes first, the stack was
-  slower than batch evaluation.
+* **Batch evaluation.** One exponential divided difference costs O(qN)
+  at a given interval and working precision. The evaluator adapts the
+  interval and working precision when needed.
+* **Incremental updates.** With a fixed interval and adequate cache depth,
+  an append costs Θ(N_max − q). Removing the most recent node restores
+  the previous value in O(1). An interior removal rebuilds the affected
+  suffix. The stack reports a refusal if an append cannot pass its
+  numerical checks. The trace replay records unanswered reads separately
+  for the batch evaluator and the stack.
 * **Accuracy.** Near working precision when q ≫ c, when q ≲ 10, or when
   c ≲ 30 (c = half-width of the interval), including clustered, repeated and
   nearly coincident nodes. The series is **ill-conditioned** when q and c are
@@ -37,15 +34,33 @@ Apple libc++.
   Where no interval helps (q ≲ c, large c), the **same series is evaluated
   in extended precision** (MPFR, p = 128, 256, … bits) until its indicator
   κ·2^{1−p}·N is below the threshold. The condition number satisfies
-  κ ≤ e^{b−ξ} (exp[x] = e^ξ/q!), so at most about 53 + 2.9c bits are ever
-  needed; in all tests (c ≤ 10³) 128 or 256 bits sufficed and every call
-  returned an accurate value. An extended evaluation is considerably more
+  κ ≤ e^{b−ξ} (exp[x] = e^ξ/q!), so the cancellation contribution to the bit budget is at most about
+  2.9c on the tight interval. In the paper’s accuracy tests at c ≤ 10³,
+  128 or 256 bits sufficed wherever extended precision was needed. An extended evaluation is considerably more
   expensive than one in double precision and is used only where needed.
 * **Range.** All intermediate quantities are scaled; any order works (tested
   to q = 3000). Values outside double range are returned in mantissa/exponent
   form; ratios of same-order values on the same interval are formed directly.
 * **Truncation length.** N ≥ q exactly; N ≈ √(2c ln(1/ε)) when the width
   dominates.
+
+The optional adaptive stack in `chebyshev_adaptive_stack.hpp` starts in double
+precision. When a prefix fails the numerical checks, it builds the cached
+columns in 128-bit MPFR on the same interval, raising precision further if
+needed. Later appends use the active cache, and popping the suffix that
+required promotion restores the double-precision prefix. A promotion
+recomputes preceding columns from the stored nodes, so it costs more
+than an ordinary append. A deeper cache at the same precision extends
+only the missing degrees and retains the accepted prefix values.
+The fixed-range experiment under
+`experiments/incremental_precision/` tests both arithmetic modes on the same inputs.
+
+For fixed-interval appends and LIFO removals, the v35
+positive stack in `positive_divdiff_stack.hpp` uses a lower-endpoint
+Taylor expansion. The declared interval sets one depth through
+a relative Poisson-tail bound. The cached prefixes use scaled
+double arithmetic. The archived adaptive Chebyshev stack is the
+comparison method in the fixed-range benchmark.
 
 ## Quick start
 
@@ -113,7 +128,7 @@ author's paper folders).
   title        = {Divided-difference exponentials with {C}hebyshev polynomials},
   howpublished = {GitHub repository},
   url          = {https://github.com/itay-hen/Divided-difference-exponentials-with-Chebyshev-polynomials},
-  note         = {Tag paper-v21, commit c1be44cfc06d7009059bd252f216b5b474f89a57},
+  note         = {Tag paper-v36},
   year         = {2026}
 }
 ```

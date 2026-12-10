@@ -56,9 +56,9 @@ echo "== PMR-QMC traces"; cxx "$HERE/pmr_traces/replay.cpp" -I"$HERE/pmr_traces"
 TR="$DATA/pmr_traces"; mkdir -p "$TR"
 ls "$TR"/*.txt.gz >/dev/null 2>&1 || cp "$HERE/pmr_traces/traces/"*.txt.gz "$TR/"
 [ -d "$TR" ] && ls "$TR"/*.txt.gz >/dev/null 2>&1 && for f in "$TR"/*.txt.gz; do gunzip -kf "$f"; done
-"$HERE/bin/replay" --header "$TR"/trace_*.txt > "$DATA/pmr_replay.csv"
+"$HERE/bin/replay" --header "$TR"/trace_*.txt > "$DATA/pmr_update_trace.csv"
 cxx "$HERE/pmr_traces/exact_eval.cpp" -I"$HERE/pmr_traces" -o "$HERE/bin/exact_eval"
 python3 -I "$HERE/pmr_traces/exact_check.py" "$HERE/bin/exact_eval" "$DATA/pmr_exact.csv" "$TR"/trace_*.txt
-python3 -I "$HERE/pmr_traces/make_table.py" "$DATA/pmr_replay.csv" "$FIGS/table_pmr.tex"
+python3 -I "$HERE/pmr_traces/make_table.py" "$DATA/pmr_update_trace.csv" "$FIGS/table_update_trace.tex"
 rm -f "$TR"/trace_*.txt
 echo "== done"

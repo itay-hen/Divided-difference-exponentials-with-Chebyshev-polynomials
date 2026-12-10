@@ -1318,19 +1318,57 @@ static bool run_audit3_tests() {
         } catch (const std::exception&) { ok = false; }
         report("U7 rounded midpoint: nodes map into [-1,1]", ok, worst);
     }
+    // The exact divided difference for [-c, 0, c] is
+    // 2 sinh(c/2)^2 / c^2, which rounds to 1/2 for these widths.
+    // The denominator for the ratio, exp[0, 0, 0], is also 1/2.
+    {
+        bool ok = true;
+        double worst = 0.0;
+        try {
+            for (double c : {1e-158, 1e-161, 1e-162, 1e-300, 1e-310}) {
+                const std::vector<double> nodes = {-c, 0, c};
+                chebyshev::ExpDivDiff<double> tight(-c, c), wide(-1.0, 1.0);
+                for (auto* eval : {&tight, &wide}) {
+                    const double value = eval->evaluate_scaled(nodes).to_real();
+                    const double ratio = eval->evaluate_ratio_scaled(nodes, {0, 0, 0}).to_real();
+                    const double error = std::max(std::abs(2 * value - 1), std::abs(ratio - 1));
+                    ok = ok && std::isfinite(value) && std::isfinite(ratio) && error < 5e-13;
+                    worst = std::max(worst, error);
+                }
+            }
+        } catch (const std::exception&) { ok = false; }
+        report("U8 narrow intervals: values and common-interval ratios", ok, worst);
+    }
+    {
+        bool ok = true;
+        double error = 1.0;
+        try {
+            const double c = 1e-161;
+            chebyshev::IncrementalStack<double> stack(-c, c, 2);
+            stack.initialize({c, 0, -c});
+            error = std::abs(2 * stack.value() - 1);
+            ok = error < 5e-13;
+            bool refused = false;
+            try {
+                chebyshev::IncrementalStack<double> tiny(-1e-310, 1e-310, 2);
+            } catch (const std::runtime_error&) { refused = true; }
+            ok = ok && refused;
+        } catch (const std::exception&) { ok = false; }
+        report("U9 stack: accurate value or explicit range refusal", ok, error);
+    }
     std::printf("  %d/%d audit-3 tests passed\n", passes, total);
     const bool ok = (passes == total);
     std::printf("=== %s ===\n", ok ? "Group 11 PASS" : "Group 11 FAIL");
     return ok;
 }
 
-// Group 12: extended-precision fallback.  Width-dominated node sets on
+// Group 12: adaptive working precision.  Width-dominated node sets on
 // which the Chebyshev--Bessel series cancels too strongly for double
 // precision on every interval (the series refused them before) are
 // evaluated by the same series in p-bit arithmetic (MPFR).  References:
 // mpmath residue sums or closed forms at 3000 digits.
 static bool run_extended_tests() {
-    std::printf("\n=== Group 12: extended-precision fallback ===\n");
+    std::printf("\n=== Group 12: adaptive working precision ===\n");
     int passes = 0, total = 0;
     auto report = [&](const char* name, bool ok, double v, int bits) {
         ++total; if (ok) ++passes;
@@ -1403,7 +1441,7 @@ static bool run_extended_tests() {
             bits = e.last_precision_bits();
             ok = r < 1e-12 && bits > 53 && r <= e.last_error_estimate();
         } catch (const std::exception&) { ok = false; }
-        report("V3 ratio fallback, q=100, c=1000", ok, r, bits);
+        report("V3 ratio with adaptive precision, q=100, c=1000", ok, r, bits);
     }
     {   // V8: interval prediction (order of attempts only) on a PMR-like set:
         // five nodes at the top, the bulk 20 to 40 below (order-dominated).

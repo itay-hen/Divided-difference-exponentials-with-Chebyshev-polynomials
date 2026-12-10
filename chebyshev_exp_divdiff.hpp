@@ -127,6 +127,56 @@ inline void exp_split(long double x, long double* m_out, long* k_out,
     *m_out = m;
     *k_out = static_cast<long>(kf) + ex;
 }
+/// A vector of MPFR numbers of one precision (RAII).
+struct MpVec {
+    std::vector<__mpfr_struct> a;
+    const mpfr_prec_t bits;
+    MpVec(std::size_t n, mpfr_prec_t p) : bits(p) { grow(n); }
+    // Relocation transfers the limb pointers in the trivially copied headers.
+    // Only the live vector owns and clears those limbs.
+    void grow(std::size_t n) {
+        const std::size_t old = a.size();
+        if (n <= old) return;
+        a.resize(n);
+        for (std::size_t i = old; i < n; ++i) {
+            mpfr_init2(&a[i], bits);
+            mpfr_set_zero(&a[i], 1);
+        }
+    }
+    ~MpVec() { for (auto& v : a) mpfr_clear(&v); }
+    MpVec(const MpVec&) = delete;
+    MpVec& operator=(const MpVec&) = delete;
+    mpfr_ptr operator[](std::size_t i) { return &a[i]; }
+    mpfr_srcptr operator[](std::size_t i) const { return &a[i]; }
+    std::size_t size() const { return a.size(); }
+};
+
+/// log2 |v| for a nonzero MPFR number (exact exponent, rounded mantissa).
+inline long double mp_log2_abs(mpfr_srcptr v) {
+    long e;
+    const double m = mpfr_get_d_2exp(&e, v, MPFR_RNDN);
+    return std::log2(std::abs(static_cast<long double>(m))) + e;
+}
+
+/// rho_k = I_k(c)/I_{k-1}(c), k = 1..K-1, by the backward recurrence
+/// rho_k = 1 / (2k/c + rho_{k+1}) from rho_K = 0, in p bits.  Each
+/// step contracts the starting error by rho_k^2 <= (c/(2k))^2, so
+/// p/3 + 64 steps beyond max(2c, kmax) make it negligible against
+/// 2^-p.
+inline void mp_bessel_ratios(MpVec& rho, double c, mpfr_prec_t p) {
+    const long K = static_cast<long>(rho.size()) - 1;
+    mpfr_t t;
+    mpfr_init2(t, p);
+    mpfr_set_zero(rho[K], 1);
+    for (long k = K - 1; k >= 1; --k) {
+        mpfr_set_si(t, 2 * k, MPFR_RNDN);
+        mpfr_div_d(t, t, c, MPFR_RNDN);
+        mpfr_add(t, t, rho[k + 1], MPFR_RNDN);
+        mpfr_ui_div(rho[k], 1, t, MPFR_RNDN);
+    }
+    mpfr_clear(t);
+}
+
 } // namespace detail
 
 // Re-export the shared Bessel infrastructure as chebyshev::<name>
@@ -753,44 +803,7 @@ private:
 
     // ---- Extended precision (last resort; see set_extended_precision) ----
 
-    /// A vector of MPFR numbers of one precision (RAII).
-    struct MpVec {
-        std::vector<__mpfr_struct> a;
-        MpVec(std::size_t n, mpfr_prec_t p) : a(n) {
-            for (auto& v : a) { mpfr_init2(&v, p); mpfr_set_zero(&v, 1); }
-        }
-        ~MpVec() { for (auto& v : a) mpfr_clear(&v); }
-        MpVec(const MpVec&) = delete;
-        MpVec& operator=(const MpVec&) = delete;
-        mpfr_ptr operator[](std::size_t i) { return &a[i]; }
-        std::size_t size() const { return a.size(); }
-    };
-
-    /// log2 |v| for a nonzero MPFR number (exact exponent, rounded mantissa).
-    static long double log2_abs_(mpfr_srcptr v) {
-        long e;
-        const double m = mpfr_get_d_2exp(&e, v, MPFR_RNDN);
-        return std::log2(std::abs(static_cast<long double>(m))) + e;
-    }
-
-    /// rho_k = I_k(c)/I_{k-1}(c), k = 1..K-1, by the backward recurrence
-    /// rho_k = 1 / (2k/c + rho_{k+1}) from rho_K = 0, in p bits.  Each
-    /// step contracts the starting error by rho_k^2 <= (c/(2k))^2, so
-    /// p/3 + 64 steps beyond max(2c, kmax) make it negligible against
-    /// 2^-p.
-    static void extended_rho_(MpVec& rho, double c, mpfr_prec_t p) {
-        const long K = static_cast<long>(rho.size()) - 1;
-        mpfr_t t;
-        mpfr_init2(t, p);
-        mpfr_set_zero(rho[K], 1);
-        for (long k = K - 1; k >= 1; --k) {
-            mpfr_set_si(t, 2 * k, MPFR_RNDN);
-            mpfr_div_d(t, t, c, MPFR_RNDN);
-            mpfr_add(t, t, rho[k + 1], MPFR_RNDN);
-            mpfr_ui_div(rho[k], 1, t, MPFR_RNDN);
-        }
-        mpfr_clear(t);
-    }
+    using MpVec = detail::MpVec;
 
     /**
      * The Chebyshev--Bessel series on [lo, hi] in p-bit arithmetic:
@@ -809,7 +822,7 @@ private:
         const int q = static_cast<int>(nodes.size()) - 1;
         const double c = static_cast<double>(E.c_), d = static_cast<double>(E.d_);
         const mpfr_prec_t p = bits;
-        const long double up = std::ldexp(1.0L, 1 - bits);
+        const long double log2_up = 1.0L - bits;
         const long double tol = static_cast<long double>(tolerance_);
 
         std::vector<double> xs(nodes.begin(), nodes.end());
@@ -823,7 +836,7 @@ private:
 
         long K = static_cast<long>(std::ceil(2.0 * c)) + 2L * q + bits / 3 + 128;
         auto rho = std::make_unique<MpVec>(K + 1, p);
-        extended_rho_(*rho, c, p);
+        detail::mp_bessel_ratios(*rho, c, p);
         const long margin = bits / 3 + 64;
 
         MpVec M2(q + 1, p), M1(q + 1, p), Mc(q + 1, p);
@@ -848,7 +861,7 @@ private:
             if (n + 2 > K - margin) {           // extend the ratios
                 K *= 2;
                 rho = std::make_unique<MpVec>(K + 1, p);
-                extended_rho_(*rho, c, p);
+                detail::mp_bessel_ratios(*rho, c, p);
             }
             mpfr_mul(R, R, (*rho)[n], MPFR_RNDN);
             const int kmax = std::min(n, q);
@@ -866,15 +879,15 @@ private:
             mpfr_add(A, A, t, MPFR_RNDN);
 
             if (!mpfr_zero_p(S)) {
-                const long double lS = log2_abs_(S);
-                const long double lt = tz ? -1e30L : log2_abs_(t);
-                if (lt >= lS + std::log2(up)) n_eff = n;
+                const long double lS = detail::mp_log2_abs(S);
+                const long double lt = tz ? -1e30L : detail::mp_log2_abs(t);
+                if (lt >= lS + log2_up) n_eff = n;
                 if (n >= n_cert0 && lt < lS + std::log2(tol)) {
                     // tail <= 2 R_{n+1} B(n+1,q) / (1 - r), in log2
                     const long double rho2 = static_cast<long double>(mpfr_get_d((*rho)[n + 2], MPFR_RNDU));
                     const long double r = detail::tail_ratio_bound(n + 1, q, rho2);
                     if (r < 1.0L) {
-                        const long double lR1 = log2_abs_(R) + log2_abs_((*rho)[n + 1]);
+                        const long double lR1 = detail::mp_log2_abs(R) + detail::mp_log2_abs((*rho)[n + 1]);
                         const long double lB = detail::log_B(n + 1, q) / kLn2;
                         const long double ltail = 1.0L + lR1 + lB - std::log2(1.0L - r);
                         if (ltail <= lS + std::log2(tol / 4.0L)) { converged = true; break; }
@@ -892,9 +905,10 @@ private:
         if (mpfr_zero_p(S)) {
             *est = std::numeric_limits<long double>::infinity();
         } else {
-            const long double lkappa = log2_abs_(A) - log2_abs_(S);
-            *est = std::exp2(std::min(lkappa + std::log2(up * n_eff), 1e4L)) +
-                   up * (std::abs(static_cast<long double>(d)) + c + q + 8.0L) + 2.0L * uR;
+            const long double lkappa = detail::mp_log2_abs(A) - detail::mp_log2_abs(S);
+            const long double prefactor_scale = std::abs(static_cast<long double>(d)) + c + q + 8.0L;
+            *est = std::exp2(lkappa + log2_up + std::log2(static_cast<long double>(n_eff))) +
+                   std::exp2(log2_up + std::log2(prefactor_scale)) + 2.0L * uR;
         }
         // Z = 1 + 2 sum_{n>=1} R_n(c), summed until R_n < 2^{-p-8} Z.
         for (;;) {
@@ -906,12 +920,12 @@ private:
                 mpfr_mul(t, t, (*rho)[m], MPFR_RNDN);
                 mpfr_mul_2ui(R, t, 1, MPFR_RNDN);
                 mpfr_add(v, v, R, MPFR_RNDN);
-                if (mpfr_zero_p(t) || log2_abs_(t) < log2_abs_(v) - bits - 8) { done = true; break; }
+                if (mpfr_zero_p(t) || detail::mp_log2_abs(t) < detail::mp_log2_abs(v) - bits - 8) { done = true; break; }
             }
             if (done) break;
             K *= 2;
             rho = std::make_unique<MpVec>(K + 1, p);
-            extended_rho_(*rho, c, p);
+            detail::mp_bessel_ratios(*rho, c, p);
         }
         // value = S e^{d+c} / (Z c^q)
         mpfr_set_d(t, d, MPFR_RNDN);
@@ -1212,7 +1226,7 @@ private:
         ScaledSum S, A;
         S.add(M2[q], e[q]);                    // n = 0 (R_0 = 1, weight 1)
         A.add(traits::abs(M2[q]), e[q]);
-        mR *= get_bessel_rho(1);
+        multiply_bessel_ratio_(mR, eR, get_bessel_rho(1));
         {
             const Real t1 = traits::two() * mR * M1[q];
             S.add(t1, eR + e[q]);
@@ -1237,11 +1251,7 @@ private:
         bool converged = false;
 
         for (n = 2; n < max_iterations_; ++n) {
-            mR *= get_bessel_rho(n);
-            if (mR < Real(1) / big) {
-                mR = std::ldexp(mR, kRescaleBits);
-                eR -= kRescaleBits;
-            }
+            multiply_bessel_ratio_(mR, eR, get_bessel_rho(n));
 
             // Rows k > n vanish identically (T_n[y_0..y_k] = 0 for
             // n < k), so the sweep stops at min(n, q).  Row k starts at
@@ -1341,6 +1351,26 @@ private:
         return S.v;
     }
 
+    // Keep the mantissa out of the subnormal range during the product.
+    // The common path keeps the existing 400-bit rescaling; only a very
+    // small ratio needs its own exponent before multiplication.
+    static void multiply_bessel_ratio_(Real& mantissa, long& exponent, Real ratio) {
+        const Real small = std::ldexp(Real(1), -kRescaleBits);
+        if (ratio < small) {
+            if (!std::isnormal(ratio)) {
+                throw std::runtime_error("ExpDivDiff: Bessel ratio outside normal range");
+            }
+            int shift;
+            ratio = std::frexp(ratio, &shift);
+            exponent += shift;
+        }
+        mantissa *= ratio;
+        if (mantissa < small) {
+            mantissa = std::ldexp(mantissa, kRescaleBits);
+            exponent -= kRescaleBits;
+        }
+    }
+
     /// Certified truncation test after term n (R_n = mR 2^eR,
     /// B(n,q) = mB 2^eB):  2 sum_{m>n} R_m B(m,q) <= (tol/4) |S_n|, using
     /// sum_{m>n} t_m <= t_{n+1} / (1 - r), r >= t_{m+1}/t_m for m > n.
@@ -1349,12 +1379,16 @@ private:
         if (S.mantissa == Real(0)) return false;
         const Real rho1 = get_bessel_rho(n + 1);
         const Real rho2 = get_bessel_rho(n + 2);
+        if (!std::isnormal(rho2)) {
+            throw std::runtime_error("ExpDivDiff: Bessel ratio outside normal range");
+        }
         const long double r = detail::tail_ratio_bound(n + 1, q, rho2);
         if (!(r < 1.0L)) return false;
         Real g = Real(1);                       // B(n+1,q) / B(n,q)
         if (q > 0) g = (Real(n + 1) / Real(n)) * (Real(n + q) / Real(n - q + 1));
         // tail = 2 R_{n+1} B(n+1,q) / (1 - r), as mantissa * 2^exp.
-        const Real tail_m = Real(2) * mR * rho1 * mB * g / static_cast<Real>(1.0L - r);
+        multiply_bessel_ratio_(mR, eR, rho1);
+        const Real tail_m = Real(2) * mR * mB * g / static_cast<Real>(1.0L - r);
         if (!std::isfinite(tail_m)) return false;
         const long sh = eR + eB - S.exponent;
         if (sh > 2000) return false;
