@@ -2,7 +2,7 @@
 // main.cpp -- CI driver for the Chebyshev exponential divided-difference
 //             reference implementation.
 //
-// Runs eleven required test groups plus one informational group, and reports
+// Runs nine required test groups plus one informational group, and reports
 // per-group pass/fail.  Exits non-zero on any *required* failure, so it can
 // serve as the entry point for an automated build.  The informational group
 // is reported separately and does not gate the exit code.
@@ -14,11 +14,10 @@
 //       (test_chebyshev_bessel_Rn.hpp) and against std::cyl_bessel_i.
 //   (3) Batch ExpDivDiff against the full Opitz / scaling-and-squaring MNP
 //       reference in mccurdy.hpp, on a randomized (b, q) grid.
-//   (4) Batch-vs-incremental on full node sets (comparison_test.hpp).
-//   (5) The actual incremental update path: progressive append, deterministic
-//       and randomized LIFO walks, and the coincident-start-then-append
-//       scenario (test_incremental_path.hpp).
-//   (6) A2 (certified stopping mode) and A4 (exception safety) feature tests.
+//   (6) Batch-evaluator regression tests: wide intervals, all-equal and
+//       confluent nodes, input validation, lazy construction.
+//   (Groups 4 and 5 tested the retired IncrementalExpDivDiff class and
+//   were removed with it; the stack is tested in group 9.)
 //   (8) Revision regression tests (SISC review): stopping-rule parity
 //       counterexample, R_n underflow at small c / high q, high-q scaled
 //       output, no silent loss of accuracy on wide intervals, the MNP
@@ -32,6 +31,7 @@
 //       shifts (accurate e^x in mantissa/exponent form, honest estimate),
 //       the lowered-interval retry of evaluate(), and the rounded-midpoint
 //       half-width fix.
+//   (12) Adaptive working precision for width-dominated node sets.
 //
 // Informational group:
 //   (7) Independent mpmath ground-truth comparison: both methods at matched
@@ -43,13 +43,10 @@
 // =============================================================================
 
 #include "chebyshev_exp_divdiff.hpp"
-#include "incremental_chebyshev_exp_divdiff.hpp"
 #include "chebyshev_stack.hpp"
 #include "mccurdy.hpp"
 
 #include "test_chebyshev_bessel_Rn.hpp"
-#include "comparison_test.hpp"
-#include "test_incremental_path.hpp"
 #include "test_against_reference.hpp"
 
 #include <algorithm>
@@ -235,197 +232,13 @@ bool run_batch_vs_reference_test() {
     return ok;
 }
 
-bool run_batch_vs_incremental_test() {
-    std::printf("\n=== Group 4: Batch vs Incremental (full-set initialize) ===\n");
-    comparison_test::ComparisonConfig cfg;
-    cfg.a = -2.0;
-    cfg.b_values = {2.0, 4.0, 8.0};
-    cfg.q_values = {3, 7, 15};
-    cfg.num_trials = 5;
-    cfg.random_seed = 13;
-    cfg.verbose = false;
-    const bool ok = comparison_test::run_comparison_tests(cfg);
-    std::printf("=== %s ===\n", ok ? "Group 4 PASS" : "Group 4 FAIL");
-    return ok;
-}
-
-bool run_incremental_path_test() {
-    return test_incremental_path::run_all_incremental_path_tests(false);
-}
-
-// Group 6: A2 (certified stopping mode) and A4 (exception safety in
-// add_node and remove_last_node). Targeted unit tests for the two
-// behaviors most easily verified directly: rollback on a thrown
-// exception, and certified-mode agreement at the requested tolerance.
+// Group 6: batch-evaluator regression tests (wide intervals, all-equal
+// and confluent nodes, input validation, lazy construction).
 bool run_a2_a4_features_test() {
-    std::printf("\n=== Group 6: A2 (certified mode) + A4 (exception safety) ===\n");
+    std::printf("\n=== Group 6: batch-evaluator regressions ===\n");
     std::fflush(stdout);
-    using namespace chebyshev_incremental;
     int passes = 0, total = 0;
 
-    // A4: add_node throws on out-of-range node, state unchanged.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1.0, 1.0);
-        inc.initialize({0.0, 0.3});
-        const int    q0 = inc.current_order();
-        const double v0 = inc.current_value();
-        bool threw = false;
-        try { inc.add_node(5.0); } catch (...) { threw = true; }
-        if (threw && inc.current_order() == q0 && inc.current_value() == v0) passes++;
-        std::printf("  A4.1 add_node out-of-range rolls back: %s\n",
-                    (threw && inc.current_order() == q0) ? "OK" : "FAIL");
-    }
-    // A4: add_node throws when q would exceed max_q, state unchanged.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1.0, 1.0, /*max_q=*/3);
-        inc.initialize({0.0, 0.1, 0.2, 0.3});
-        const int    q0 = inc.current_order();
-        const double v0 = inc.current_value();
-        bool threw = false;
-        try { inc.add_node(0.4); } catch (...) { threw = true; }
-        if (threw && inc.current_order() == q0 && inc.current_value() == v0) passes++;
-        std::printf("  A4.2 add_node past max_q rolls back:   %s\n",
-                    (threw && inc.current_order() == q0) ? "OK" : "FAIL");
-    }
-    // A4: remove_last_node from q=0 throws, state unchanged.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1.0, 1.0);
-        inc.initialize({0.4});
-        const int q0 = inc.current_order();
-        bool threw = false;
-        try { inc.remove_last_node(); } catch (...) { threw = true; }
-        if (threw && inc.current_order() == q0) passes++;
-        std::printf("  A4.3 remove from q=0 rolls back:       %s\n",
-                    (threw && inc.current_order() == q0) ? "OK" : "FAIL");
-    }
-    // A2: certified mode matches heuristic on a generic input.
-    {
-        total++;
-        IncrementalExpDivDiff<double> h(-1.0, 1.0, 50, 1e-13);
-        IncrementalExpDivDiff<double> c(-1.0, 1.0, 50, 1e-13, -1,
-                                        StoppingMode::ConservativeTailEstimate);
-        std::vector<double> nodes;
-        std::mt19937 rng(7);
-        std::uniform_real_distribution<double> dist(-1.0, 1.0);
-        for (int i = 0; i < 10; ++i) nodes.push_back(dist(rng));
-        const double v_h = h.initialize(nodes);
-        const double v_c = c.initialize(nodes);
-        const double rel = std::abs(v_h - v_c) / std::max(std::abs(v_h), 1e-300);
-        const bool ok = (rel < 1e-10);
-        if (ok) passes++;
-        std::printf("  A2.1 certified ~ heuristic agreement:  %s (rel=%.2e)\n",
-                    ok ? "OK" : "FAIL", rel);
-    }
-    // A2: certified mode meets the requested tolerance.
-    {
-        total++;
-        IncrementalExpDivDiff<double> ref (-2.0, 2.0, 30, 1e-14);
-        IncrementalExpDivDiff<double> cert(-2.0, 2.0, 30, 1e-8, -1,
-                                            StoppingMode::ConservativeTailEstimate);
-        std::vector<double> nodes = {-1.0, -0.5, 0.2, 1.0, 1.5};
-        const double v_ref  = ref.initialize(nodes);
-        const double v_cert = cert.initialize(nodes);
-        const double rel = std::abs(v_cert - v_ref) / std::abs(v_ref);
-        const bool ok = (rel < 1e-7);
-        if (ok) passes++;
-        std::printf("  A2.2 certified meets 1e-8 tolerance:    %s (rel=%.2e)\n",
-                    ok ? "OK" : "FAIL", rel);
-    }
-    // A2: set_stopping_mode at runtime, subsequent calls use new mode.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1.0, 1.0);
-        inc.initialize({-0.5, 0.5, 0.7});
-        inc.set_stopping_mode(StoppingMode::ConservativeTailEstimate);
-        const double v_after = inc.add_node(0.3);
-        IncrementalExpDivDiff<double> fresh(-1.0, 1.0);
-        const double v_ref = fresh.initialize({-0.5, 0.5, 0.7, 0.3});
-        const double rel = std::abs(v_after - v_ref) / std::abs(v_ref);
-        const bool ok = (rel < 1e-12);
-        if (ok) passes++;
-        std::printf("  A2.3 runtime mode switch then add_node: %s (rel=%.2e)\n",
-                    ok ? "OK" : "FAIL", rel);
-    }
-
-    // A2: certified mode at large c (the adversarial case from the
-    // Round-3 review).  Previously the prefactor had the wrong sign in
-    // the exp(d-a) factor, so the bound was off by exp(-2c); at c=100
-    // it declared convergence orders of magnitude too early.  In log
-    // space with the correct sign, certified mode at long double should
-    // meet its stated tolerance.  Requires a genuinely extended long
-    // double (x86 80-bit); on platforms where long double == double
-    // (e.g. Apple arm64) the c=100 case is ill-conditioned in working
-    // precision and the incremental evaluator correctly refuses it.
-    if (std::numeric_limits<long double>::digits <= 53) {
-        std::printf("  A2.4 certified at c=100 (adversarial):  SKIPPED "
-                    "(long double has no extra precision here)\n");
-    } else {
-        total++;
-        std::vector<long double> nodes = {-90.0L, -30.0L, 20.0L, 75.0L};
-        IncrementalExpDivDiff<long double> tight(-100.0L, 100.0L, 10, 1e-18L);
-        IncrementalExpDivDiff<long double> cert (-100.0L, 100.0L, 10, 1e-8L, -1,
-                                                  StoppingMode::ConservativeTailEstimate);
-        const long double v_tight = tight.initialize(nodes);
-        const long double v_cert  = cert.initialize(nodes);
-        const long double rel = std::abs((v_tight - v_cert) / v_tight);
-        const bool ok2 = (rel < 1e-8L);
-        if (ok2) passes++;
-        std::printf("  A2.4 certified at c=100 (adversarial):  %s (rel=%.2Le)\n",
-                    ok2 ? "OK" : "FAIL", rel);
-    }
-    // A3: add_node_normalized invalidates current_value().
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1.0, 1.0);
-        inc.initialize({-0.5, 0.5, 0.7});
-        (void) inc.current_value();
-        inc.add_node_normalized(0.3);
-        bool threw = false;
-        try { (void) inc.current_value(); } catch (...) { threw = true; }
-        if (threw) passes++;
-        std::printf("  A3.1 normalized invalidates full value: %s\n",
-                    threw ? "OK" : "FAIL");
-    }
-    // A3: compute_full_value() restores it.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1.0, 1.0);
-        inc.initialize_normalized({-0.5, 0.5});
-        inc.compute_full_value();
-        bool ok_now = true;
-        try {
-            const double v = inc.current_value();
-            IncrementalExpDivDiff<double> ref(-1.0, 1.0);
-            const double r = ref.initialize({-0.5, 0.5});
-            if (std::abs(v - r) / std::abs(r) > 1e-12) ok_now = false;
-        } catch (...) { ok_now = false; }
-        if (ok_now) passes++;
-        std::printf("  A3.2 compute_full_value restores it:    %s\n",
-                    ok_now ? "OK" : "FAIL");
-    }
-    // A1: failed initialize() must leave the object's prior state
-    // unchanged.  Reviewer's exact scenario.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1.0, 1.0);
-        inc.initialize({0.0, 0.2});
-        const auto   old_nodes = inc.current_nodes();
-        const double old_val   = inc.current_value();
-        const int    old_q     = inc.current_order();
-        bool threw = false;
-        try { inc.initialize({0.1, 5.0}); }  // 5.0 out of range
-        catch (...) { threw = true; }
-        const bool ok1 = threw
-                      && (inc.current_nodes() == old_nodes)
-                      && (inc.current_value() == old_val)
-                      && (inc.current_order() == old_q);
-        if (ok1) passes++;
-        std::printf("  A1.1 failed initialize preserves state: %s\n",
-                    ok1 ? "OK" : "FAIL");
-    }
     // B2 / A1: large-c all-equal nodes.  The batch confluent branch
     // previously formed log_S using a conservative upper estimate of
     // log(I_0(c)), which biased the result by ~1.7e-8 at c=50.  With
@@ -440,18 +253,6 @@ bool run_a2_a4_features_test() {
         const bool ok = (rel < 1e-12);
         if (ok) passes++;
         std::printf("  B2.1 batch  exp[50,50] = e^50:       %s (rel=%.2e)\n",
-                    ok ? "OK" : "FAIL", rel);
-    }
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-50.0, 50.0);
-        inc.initialize_normalized({50.0});
-        const double v = inc.compute_full_value();
-        const double truth = std::exp(50.0);
-        const double rel = std::abs(v - truth) / truth;
-        const bool ok = (rel < 1e-12);
-        if (ok) passes++;
-        std::printf("  B2.2 incr   q=0 normalized->full:   %s (rel=%.2e)\n",
                     ok ? "OK" : "FAIL", rel);
     }
     // A2: negative-index public API guard.  Earlier the batch
@@ -516,65 +317,6 @@ bool run_a2_a4_features_test() {
         std::printf("  A1.4 c=1000 all-equal {0,0,0}=1/2:    %s\n",
                     ok ? "OK" : "FAIL");
     }
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1000.0, 1000.0, 10);
-        inc.initialize({0.0, 0.0});
-        const bool ok = (std::abs(inc.current_value() - 1.0) < 1e-15);
-        if (ok) passes++;
-        std::printf("  A1.5 incremental c=1000 init({0,0}):  %s\n",
-                    ok ? "OK" : "FAIL");
-    }
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1000.0, 1000.0, 10);
-        inc.initialize({0.0, 0.0, 0.0});
-        const bool ok = (std::abs(inc.current_value() - 0.5) < 1e-15);
-        if (ok) passes++;
-        std::printf("  A1.6 incremental c=1000 init({0,0,0}): %s\n",
-                    ok ? "OK" : "FAIL");
-    }
-    // R9.1: incremental distinct nodes far inside a fixed wide interval.
-    // The incremental class cannot tight-fallback (its cache is bound
-    // to the constructor interval), so the conditioning gate must
-    // throw rather than silently returning ~3.5e25.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-100.0, 100.0, 10);
-        bool threw = false;
-        try { inc.initialize({-1.0, 1.0}); }
-        catch (const std::runtime_error&) { threw = true; }
-        if (threw) passes++;
-        std::printf("  R9.1 incr distinct over-wide throws:   %s\n",
-                    threw ? "OK" : "FAIL");
-    }
-    // R9.2: same conditioning trip via add_node into a wide interval.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1000.0, 1000.0, 10);
-        inc.initialize({0.0});  // q == 0 closed form; should not throw.
-        bool threw = false;
-        try { inc.add_node(1.0); }
-        catch (const std::runtime_error&) { threw = true; }
-        if (threw) passes++;
-        std::printf("  R9.2 incr add_node into wide throws:   %s\n",
-                    threw ? "OK" : "FAIL");
-    }
-    // R9.3: conservative-tail-estimate mode does not protect against
-    // round-off cancellation -- it bounds the omitted Chebyshev tail,
-    // not the round-off in a nearly-cancelling sum.  Throw all the
-    // same.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-100.0, 100.0, 10, 1e-8, -1,
-            StoppingMode::ConservativeTailEstimate);
-        bool threw = false;
-        try { inc.initialize({-1.0, 1.0}); }
-        catch (const std::runtime_error&) { threw = true; }
-        if (threw) passes++;
-        std::printf("  R9.3 cert mode over-wide also throws:  %s\n",
-                    threw ? "OK" : "FAIL");
-    }
     // R9.4: batch evaluate() must validate nodes *before* the
     // all-equal closed form fires.  Previously evaluate({5,5}) on
     // [-1, 1] returned exp(5) instead of throwing.
@@ -596,20 +338,14 @@ bool run_a2_a4_features_test() {
     {
         total++;
         const double nan = std::numeric_limits<double>::quiet_NaN();
-        bool t1 = false, t2 = false, t3 = false, t4 = false;
+        bool t1 = false, t3 = false;
         try { chebyshev::ExpDivDiff<double> s(nan, 1.0); }
         catch (const std::invalid_argument&) { t1 = true; }
-        try { IncrementalExpDivDiff<double> inc(0.0, nan); }
-        catch (const std::invalid_argument&) { t2 = true; }
         try {
             chebyshev::ExpDivDiff<double> s(-1.0, 1.0);
             s.evaluate({nan, 0.0});
         } catch (const std::out_of_range&) { t3 = true; }
-        try {
-            IncrementalExpDivDiff<double> inc(-1.0, 1.0);
-            inc.initialize({nan, 0.0});
-        } catch (const std::out_of_range&) { t4 = true; }
-        const bool ok = t1 && t2 && t3 && t4;
+        const bool ok = t1 && t3;
         if (ok) passes++;
         std::printf("  R9.5 NaN/inf inputs rejected:          %s\n",
                     ok ? "OK" : "FAIL");
@@ -710,30 +446,6 @@ bool run_a2_a4_features_test() {
         catch (const std::runtime_error&) { threw = true; }
         if (threw) passes++;
         std::printf("  R11.3 normalized over-wide pre-screen:   %s\n",
-                    threw ? "OK" : "FAIL");
-    }
-    // R11.4: reset() must clear last_used_order_ and full_value_valid_,
-    // not just node and cache state.
-    {
-        total++;
-        IncrementalExpDivDiff<double> inc(-1.0, 1.0);
-        inc.initialize({0.0, 0.3});
-        inc.reset();
-        const bool ok = (inc.last_used_order() == -1);
-        if (ok) passes++;
-        std::printf("  R11.4 reset clears last_used_order:      %s\n",
-                    ok ? "OK" : "FAIL");
-    }
-    // R12.1: incremental constructor on absurdly wide interval must
-    // throw quickly rather than spending O(c) work on Bessel-ratio
-    // precomputation.  (-1e7, 1e7) hung before this guard.
-    {
-        total++;
-        bool threw = false;
-        try { IncrementalExpDivDiff<double> inc(-1e7, 1e7, 10); }
-        catch (const std::invalid_argument&) { threw = true; }
-        if (threw) passes++;
-        std::printf("  R12.1 incremental ctor on (-1e7,1e7):    %s\n",
                     threw ? "OK" : "FAIL");
     }
     // R12.2: public Bessel helpers must reject non-finite inputs.
@@ -1008,7 +720,7 @@ bool run_stack_tests() {
         }
         report("S1 random LIFO walks vs batch", ok, worst);
     }
-    // S2: q = 800, c = 5 (the legacy class returns NaN here).
+    // S2: q = 800, c = 5 (the retired IncrementalExpDivDiff class returned NaN here).
     {
         std::uniform_real_distribution<double> U(-5.0, 5.0);
         std::vector<double> x(801);
@@ -1466,7 +1178,7 @@ static bool run_extended_tests() {
 int main() {
     std::printf("\n");
     std::printf("=========================================================\n");
-    std::printf(" Chebyshev exp-divdiff CI: 11 required groups + 1 informational\n");
+    std::printf(" Chebyshev exp-divdiff CI: 9 required groups + 1 informational\n");
     std::printf("=========================================================\n");
 
     int required_total = 0, required_passed = 0;
@@ -1475,8 +1187,6 @@ int main() {
     record_required(run_i0_wrapper_test()); std::fflush(stdout);
     record_required(run_bessel_ratio_test()); std::fflush(stdout);
     record_required(run_batch_vs_reference_test()); std::fflush(stdout);
-    record_required(run_batch_vs_incremental_test()); std::fflush(stdout);
-    record_required(run_incremental_path_test()); std::fflush(stdout);
     record_required(run_a2_a4_features_test()); std::fflush(stdout);
     record_required(run_revision_tests()); std::fflush(stdout);
     record_required(run_stack_tests()); std::fflush(stdout);

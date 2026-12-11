@@ -167,9 +167,8 @@ def fig_interval(d, out):
 
 # =============================================================================
 def fig_incremental(d, out):
-    """IncrementalStack microbenchmark (e6_stack.csv); legacy append dashed grey."""
+    """IncrementalStack microbenchmark (e6_stack.csv)."""
     rows = read(f"{d}/e6_stack.csv")
-    legacy = read(f"{d}/e6_incremental_legacy.csv") if os.path.exists(f"{d}/e6_incremental_legacy.csv") else []
     cs = sorted({float(r["c"]) for r in rows})
     fig, axes = plt.subplots(1, 3, figsize=(FULL, 3.1))
     print("\n=== E6a IncrementalStack microbenchmark (q_max = q+10) ===")
@@ -182,11 +181,6 @@ def fig_incremental(d, out):
         ax.loglog(q, [fnum(r["t_batch_amort_us"]) for r in R], "--s", color=OI["green"],
                   label="batch recompute (amortized)")
         ax.loglog(q, [fnum(r["t_mnp_us"]) for r in R], "-.^", color=OI["verm"], label="MNP recompute")
-        LR = sorted([r for r in legacy if float(r["c"]) == c and r["maxq_rule"] == "q+10"
-                     and r["status"] == "ok"], key=lambda r: int(r["q"]))
-        if LR:
-            ax.loglog([int(r["q"]) for r in LR], [fnum(r["t_add_us"]) for r in LR], ":", marker="x",
-                      color="0.5", label="legacy IncrementalExpDivDiff append")
         ax.text(0.04, 0.95, f"$c={c:g}$", transform=ax.transAxes, va="top")
         ax.set_xlabel("order $q$ before the update")
         if j == 0:

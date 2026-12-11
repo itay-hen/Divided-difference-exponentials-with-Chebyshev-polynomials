@@ -493,7 +493,7 @@ inline Real bessel_ratio(int n, Real c, Real /*I0_c_ignored*/ = Real(-1)) {
     // multi-second loop -- not what a single-shot helper call
     // implies.  Reject above 100 000 standalone Miller orders.
     // BesselRatiosMiller::compute_R itself remains uncapped so that
-    // the in-class lazy caches in ExpDivDiff/IncrementalExpDivDiff
+    // the in-class lazy caches in ExpDivDiff
     // (which have their own higher-level guards) can use it freely.
     constexpr long double kMaxStandaloneMillerOrders = 100000.0L;
     const long double c_ld = static_cast<long double>(c);

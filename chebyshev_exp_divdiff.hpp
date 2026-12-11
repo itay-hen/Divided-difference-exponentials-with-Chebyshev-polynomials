@@ -17,16 +17,14 @@
 // platform need either a recent libc++ from MacPorts/Homebrew or a
 // drop-in Boost.Math replacement (`boost::math::cyl_bessel_i`).
 //
-// The same dependency exists in incremental_chebyshev_exp_divdiff.hpp
-// and mccurdy.hpp; replacing the Bessel calls in those three files is
-// sufficient to swap implementations.
+// The same dependency exists in mccurdy.hpp; replacing the Bessel calls
+// in these two files is sufficient to swap implementations.
 // =============================================================================
 
 
 // All Bessel infrastructure (numeric_traits, BesselRatiosMiller,
 // bessel_I0, bessel_In, bessel_ratio) now lives in chebyshev_bessel.hpp
-// so it can be shared with incremental_chebyshev_exp_divdiff.hpp without
-// duplication.
+// so it can be shared with the stack headers without duplication.
 #include "chebyshev_bessel.hpp"
 #include <cstdio>
 #include <limits>
