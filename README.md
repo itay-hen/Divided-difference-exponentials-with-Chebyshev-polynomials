@@ -127,7 +127,7 @@ author's paper folders).
   title        = {Divided-difference exponentials with {C}hebyshev polynomials},
   howpublished = {GitHub repository},
   url          = {https://github.com/itay-hen/Divided-difference-exponentials-with-Chebyshev-polynomials},
-  note         = {Tag paper-v36},
+  note         = {Tag paper-v37},
   year         = {2026}
 }
 ```
