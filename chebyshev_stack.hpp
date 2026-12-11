@@ -280,8 +280,8 @@ private:
         rho_ = chebyshev_bessel::BesselRatiosMiller<Real>::compute_rho(c_, nmax + 1, Ns);
         logR_.assign(nmax + 2, 0.0L);
         for (int n = 1; n <= nmax + 1; ++n) {
-            if (!(rho_[n] > Real(0))) {
-                throw std::runtime_error("IncrementalStack: Bessel ratio underflow");
+            if (!std::isnormal(rho_[n])) {
+                throw std::runtime_error("IncrementalStack: Bessel ratio outside normal range");
             }
             logR_[n] = logR_[n - 1] + std::log(static_cast<long double>(rho_[n]));
         }
@@ -358,28 +358,28 @@ private:
             const Column& par = cols_.back();
             col.start = k; col.e = par.e;
             col.v.resize(nmax_ - k + 1);
-            Real* w0 = col.v.data();
-            Real* w = w0 - k;                               // w[n], n >= k
-            const Real* p = par.v.data() - (k - 1);
+            Real* w = col.v.data();
+            const Real* p = par.v.data();
             const Real s0 = Real(1) / (Real(2) * rho[k]);  // sigma_{k-1}/sigma_k
             Real s = s0;                                    // times 2^{e_par - e_col}
-            w[k] = std::ldexp(Real(1), static_cast<int>(std::max(-100000L, -col.e)));
-            add_term(Real(2) * w[k], k);
+            w[0] = std::ldexp(Real(1), static_cast<int>(std::max(-100000L, -col.e)));
+            add_term(Real(2) * w[0], k);
             Real wm1 = Real(0);                             // W_k^(k-1)
             for (int n = k; n < nmax_; ++n) {
-                const Real wn = w[n];
-                Real v = Real(2) * rho[n + 1] * (y * wn + s * p[n])
+                const int i = n - k;
+                const Real wn = w[i];
+                Real v = Real(2) * rho[n + 1] * (y * wn + s * p[i + 1])
                        - rho[n + 1] * rho[n] * wm1;
                 if (std::abs(v) > big) {
-                    scale_down_(w0, n - k + 1, kRescaleBits);
+                    scale_down_(w, i + 1, kRescaleBits);
                     v = std::ldexp(v, -kRescaleBits);
                     wm1 = std::ldexp(wm1, -kRescaleBits);
                     T = std::ldexp(T, -kRescaleBits); A = std::ldexp(A, -kRescaleBits);
                     col.e += kRescaleBits;
                     s = std::ldexp(s0, static_cast<int>(std::max(-100000L, par.e - col.e)));
                 }
-                w[n + 1] = v;
-                wm1 = w[n];
+                w[i + 1] = v;
+                wm1 = w[i];
                 add_term(Real(2) * v, n + 1);
             }
         }

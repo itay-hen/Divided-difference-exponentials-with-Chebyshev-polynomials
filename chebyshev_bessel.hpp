@@ -258,7 +258,12 @@ public:
 
         Real r = traits::zero();               // rho_{Nstart+1}
         for (int k = Nstart; k >= 1; --k) {
-            r = traits::one() / (traits::two() * Real(k) / c + r);
+            if (c < traits::one()) {
+                // Avoid overflowing 2k/c even when the ratio is representable.
+                r = c / (traits::two() * Real(k) + c * r);
+            } else {
+                r = traits::one() / (traits::two() * Real(k) / c + r);
+            }
             if (k <= nmax) rho[k] = r;
         }
         return rho;
