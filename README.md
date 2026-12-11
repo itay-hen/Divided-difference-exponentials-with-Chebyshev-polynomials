@@ -97,8 +97,7 @@ costs extra terms; raising b above the nodes costs accuracy ~ e^{b − max xᵢ}
 | `chebyshev_exp_divdiff.hpp` | Batch evaluator (Algorithm 1): scaling, error indicator, re-anchoring, nonincreasing processing order |
 | `chebyshev_stack.hpp` | Incremental evaluator (weighted contiguous columns, per-prefix gating) |
 | `mccurdy.hpp` | McCurdy–Ng–Parlett baseline (entry-wise Taylor convergence, divided-difference squaring) |
-| `incremental_chebyshev_exp_divdiff.hpp` | Legacy incremental class, superseded by `chebyshev_stack.hpp`; kept for older tests |
-| `main.cpp` + `test_*.hpp` | Test driver: 11 required groups + 1 informational (mpmath) group |
+| `main.cpp` + `test_*.hpp` | Test driver: 9 required groups + 1 informational (mpmath) group |
 | `mpmath_reference.py`, `cases.csv`, `reference.csv` | High-precision reference values for the informational group |
 | `experiments/` | Drivers and plotting scripts for every figure and table of the paper; `experiments/run_v20.sh` regenerates all of them |
 | `experiments/pmr_traces/` | PMR-QMC operation traces: recorder, replay, exact-value check |

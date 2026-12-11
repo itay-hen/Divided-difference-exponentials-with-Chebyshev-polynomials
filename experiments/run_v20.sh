@@ -7,11 +7,7 @@ ROOT="$HERE/.."
 PROJ="$ROOT/../.."
 export DATA="$PROJ/Data and figures/v20"
 export FIGS="$PROJ/tex/figs_v20"
-export SKIP_LEGACY=${SKIP_LEGACY:-1}
 mkdir -p "$DATA" "$FIGS" "$HERE/bin"
-if [ "$SKIP_LEGACY" = "1" ]; then
-  cp "$PROJ/Data and figures/v18/"*legacy* "$PROJ/Data and figures/v18/e6_incremental_order.csv" "$DATA/" 2>/dev/null || true
-fi
 cxx() { g++ -std=c++17 -O3 -march=native -I"$ROOT" -I/opt/homebrew/include "$@" -L/opt/homebrew/lib -lmpfr -lgmp; }
 
 if [ "${RESUME_FROM:-}" = "" ]; then
